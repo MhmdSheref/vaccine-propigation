@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>mRNA-LNP Intramuscular Transport to Draining Lymphatics</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card-bg: #1e293b;
+      --card-border: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-hover: #0284c7;
+      --accent-tissue: #3b82f6;
+      --accent-cleared: #ef4444;
+      --accent-lymph: #22c55e;
+      --accent-gold: #f59e0b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px;
+    }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    header {
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    header h1 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.02em;
+    }
+    header p {
+      color: var(--text-muted);
+      font-size: 0.95rem;
+      margin-top: 4px;
+    }
+
+    .presets-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+    }
+    .preset-label {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .btn-pill {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      color: var(--text);
+      padding: 7px 15px;
+      border-radius: 9999px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn-pill:hover {
+      background: #334155;
+      border-color: #64748b;
+    }
+    .btn-pill.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #ffffff;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+    }
+
+    .grid-layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 24px;
+    }
+
+    @media (max-width: 1024px) {
+      .grid-layout { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    .card-title {
+      font-size: 1.05rem;
+      font-weight: 600;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .control-group {
+      margin-bottom: 16px;
+    }
+    .control-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.85rem;
+      margin-bottom: 6px;
+    }
+    .control-name {
+      font-weight: 500;
+      color: var(--text);
+    }
+    .control-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .control-desc {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+    input[type=range] {
+      width: 100%;
+      height: 6px;
+      border-radius: 3px;
+      background: #334155;
+      outline: none;
+      -webkit-appearance: none;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--primary);
+      cursor: pointer;
+      box-shadow: 0 0 6px rgba(56, 189, 248, 0.6);
+    }
+
+    .playback-controls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-top: 10px;
+    }
+    .btn-action {
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 16px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-action:hover { background: #0369a1; }
+
+    .charts-container {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 900px) {
+      .charts-container { grid-template-columns: 1fr; }
+    }
+
+    .chart-box {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 16px;
+      min-height: 340px;
+    }
+
+    .dim-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 800px) {
+      .dim-grid { grid-template-columns: 1fr; }
+    }
+    .dim-card {
+      background: #0f172a;
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 14px;
+      position: relative;
+    }
+    .dim-name {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .dim-val {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin: 4px 0;
+      color: #ffffff;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+    }
+    .dim-sub {
+      font-size: 0.78rem;
+      color: var(--primary);
+    }
+
+    .metrics-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    .metrics-table th, .metrics-table td {
+      padding: 8px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .metrics-table th {
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .insights-panel {
+      background: #111e38;
+      border: 1px solid #1e3a8a;
+      border-radius: 12px;
+      padding: 20px;
+      margin-top: 20px;
+    }
+    .insights-panel h3 {
+      color: #60a5fa;
+      font-size: 1.1rem;
+      margin-bottom: 10px;
+    }
+    .insights-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-top: 12px;
+    }
+    @media (max-width: 768px) {
+      .insights-grid { grid-template-columns: 1fr; }
+    }
+    .insight-card {
+      background: rgba(15, 23, 42, 0.6);
+      padding: 14px;
+      border-radius: 8px;
+      border-left: 3px solid #38bdf8;
+    }
+    .insight-card h4 {
+      font-size: 0.9rem;
+      color: #f1f5f9;
+      margin-bottom: 6px;
+    }
+    .insight-card p {
+      font-size: 0.82rem;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <header>
+    <h1>mRNA-LNP Intramuscular Transport to Draining Lymphatics</h1>
+    <p>1D Reaction–Advection–Diffusion Biotransport Simulator & Literature Parameter Analysis</p>
+  </header>
+
+  <div class="presets-bar">
+    <span class="preset-label">Formulation Presets:</span>
+    <button class="btn-pill active" onclick="applyPreset('mc3')">MC3 LNPs (Fast Drainage)</button>
+    <button class="btn-pill" onclick="applyPreset('dog')">DOG-IM4 LNPs (Depot Retention)</button>
+    <button class="btn-pill" onclick="applyPreset('convection')">Advection Dominated (Pe ≫ 1)</button>
+    <button class="btn-pill" onclick="applyPreset('diffusion')">Diffusion Dominated (Pe ≪ 1)</button>
+    <button class="btn-pill" onclick="resetDefaults()">Default Baseline</button>
+  </div>
+
+  <div class="grid-layout">
+    <!-- Left Column: Controls -->
+    <div>
+      <div class="card">
+        <div class="card-title">
+          <span>Model Parameters</span>
+          <button class="btn-pill" style="padding: 4px 10px; font-size: 0.75rem;" onclick="resetDefaults()">Reset</button>
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Effective Diffusivity (D)</span>
+            <span class="control-value" id="val-D">5.0 × 10⁻⁹ cm²/s</span>
+          </div>
+          <div class="control-desc">Stokes-Einstein hindered diffusion in muscle ECM</div>
+          <input type="range" id="input-logD" min="-10" max="-7" step="0.05" value="-8.30" oninput="onParamChange()">
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Fluid Velocity (u)</span>
+            <span class="control-value" id="val-u">1.20 µm/s</span>
+          </div>
+          <div class="control-desc">Hydrostatic & injection-induced convective drift</div>
+          <input type="range" id="input-u" min="0" max="3.0" step="0.05" value="1.20" oninput="onParamChange()">
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Cellular Uptake (kᵤ)</span>
+            <span class="control-value" id="val-ku">2.0 × 10⁻⁶ s⁻¹</span>
+          </div>
+          <div class="control-desc">Local endocytosis by myocytes & macrophages</div>
+          <input type="range" id="input-logku" min="-7" max="-3" step="0.05" value="-5.70" oninput="onParamChange()">
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Lymphatic Entry (k_L)</span>
+            <span class="control-value" id="val-kL">5.0 × 10⁻⁴ s⁻¹</span>
+          </div>
+          <div class="control-desc">Capillary transendothelial passage (x → L)</div>
+          <input type="range" id="input-logkL" min="-6" max="-2" step="0.05" value="-3.30" oninput="onParamChange()">
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Bolus Spread (σ₀)</span>
+            <span class="control-value" id="val-sigma">0.80 mm</span>
+          </div>
+          <div class="control-desc">Initial injected fluid depot radius in muscle</div>
+          <input type="range" id="input-sigma" min="0.2" max="2.0" step="0.05" value="0.80" oninput="onParamChange()">
+        </div>
+
+        <div class="control-group">
+          <div class="control-header">
+            <span class="control-name">Injected Dose (M₀)</span>
+            <span class="control-value" id="val-m0">30.0 µg</span>
+          </div>
+          <div class="control-desc">Total mRNA encapsulated dose</div>
+          <input type="range" id="input-m0" min="10" max="100" step="1" value="30" oninput="onParamChange()">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Time Scrubber</span>
+          <span class="control-value" id="val-time">0.0 hours</span>
+        </div>
+        <input type="range" id="input-time" min="0" max="72" step="0.2" value="0" oninput="onTimeChange()">
+        <div class="playback-controls">
+          <button class="btn-action" id="btn-play" onclick="togglePlay()">▶ Play Simulation</button>
+          <button class="btn-pill" onclick="scrubTime(0)">0h</button>
+          <button class="btn-pill" onclick="scrubTime(6)">6h</button>
+          <button class="btn-pill" onclick="scrubTime(24)">24h</button>
+          <button class="btn-pill" onclick="scrubTime(72)">72h</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Visuals & Metrics -->
+    <div>
+      <!-- Dimensionless Numbers Cards -->
+      <div class="dim-grid">
+        <div class="dim-card">
+          <div class="dim-name">Péclet Number (Pe)</div>
+          <div class="dim-val" id="disp-pe">120.0</div>
+          <div class="dim-sub" id="disp-pe-sub">Advection Dominated (Pe ≫ 1)</div>
+        </div>
+        <div class="dim-card">
+          <div class="dim-name">Uptake Damköhler (Daᵤ)</div>
+          <div class="dim-val" id="disp-dau">0.10</div>
+          <div class="dim-sub" id="disp-dau-sub">Rapid Transit Favored (Daᵤ ≪ 1)</div>
+        </div>
+        <div class="dim-card">
+          <div class="dim-name">Lymphatic Damköhler (Da_L)</div>
+          <div class="dim-val" id="disp-dal">25.0</div>
+          <div class="dim-sub">Strong Nodal Clearance</div>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div class="charts-container">
+        <div class="chart-box">
+          <div class="card-title">Spatial Concentration Profile c(x, t)</div>
+          <div style="height: 270px; position: relative;">
+            <canvas id="chart-spatial"></canvas>
+          </div>
+        </div>
+        <div class="chart-box">
+          <div class="card-title">Mass Partitioning Dynamics (Eq. 5)</div>
+          <div style="height: 270px; position: relative;">
+            <canvas id="chart-mass"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pharmacokinetics Table -->
+      <div class="card">
+        <div class="card-title">Pharmacokinetic Summary & Dose Biodistribution</div>
+        <table class="metrics-table">
+          <thead>
+            <tr>
+              <th>Timepoint</th>
+              <th>Retained in Muscle (Mtissue)</th>
+              <th>Cleared by Uptake (Mcleared)</th>
+              <th>Absorbed by Lymphatics (Mlymph)</th>
+              <th>Total Mass Check</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-tbody">
+            <!-- Dynamic rows populated via JS -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Biophysical Insights Panel -->
+      <div class="insights-panel">
+        <h3>Biophysical Insights & Model Mechanics</h3>
+        <p style="color: #cbd5e1; font-size: 0.88rem;">
+          Equation (1) integrates four competing physical forces that dictate vaccine biodistribution:
+        </p>
+        <div class="insights-grid">
+          <div class="insight-card">
+            <h4>1. Spreading Out (Diffusion: D ∂²c/∂x²)</h4>
+            <p>Hindered Brownian motion in muscle extracellular matrix. Nanoparticles (~80 nm) encounter collagen fibril meshwork. Diffusivity is hindered by 2–3 orders of magnitude relative to water.</p>
+          </div>
+          <div class="insight-card">
+            <h4>2. Flowing Forward (Advection: -u ∂c/∂x)</h4>
+            <p>Driven by interstitial pressure gradients (0.1–2.0 µm/s). Injected boluses induce transient local tissue swelling and elevated hydrostatic pressure, driving fluid toward initial lymphatics.</p>
+          </div>
+          <div class="insight-card">
+            <h4>3. Local Cell Uptake (-kᵤ c)</h4>
+            <p>Endocytosis by myocytes and tissue-resident dendritic cells/macrophages. Formulations with high cationic lipid affinity (e.g., DOG-IM4) get immobilized locally, creating a depot effect.</p>
+          </div>
+          <div class="insight-card">
+            <h4>4. Lymphatic Entry (-k_L(x) c & Boundary Flux)</h4>
+            <p>Initial lymphatic capillaries lack continuous basement membranes, featuring flap-like button junctions that permit efficient uptake of 60–100 nm LNPs with neutral/PEGylated surfaces (e.g. MC3).</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// --- Numerical PDE Solver in Client-side JavaScript ---
+class RADSolver {
+  constructor(params) {
+    this.L = params.L || 0.5; // cm
+    this.D = params.D;
+    this.u = params.u;
+    this.ku = params.ku;
+    this.kL_peak = params.kL_peak;
+    this.alpha_L = params.alpha_L || 1.0e-4;
+    this.A = params.A || 1.0;
+    this.M0 = params.M0 || 30.0;
+    this.sigma0 = params.sigma0;
+    this.lymphStart = 0.7; // kL active at 70% of L
+
+    this.nx = 100;
+    this.nt = 250;
+    this.tMaxH = 72.0;
+
+    this.solve();
+  }
+
+  solve() {
+    const dx = this.L / this.nx;
+    const dt = (this.tMaxH * 3600.0) / (this.nt - 1);
+    this.x = new Float64Array(this.nx);
+    for (let i = 0; i < this.nx; i++) this.x[i] = (i + 0.5) * dx;
+
+    this.tHours = new Float64Array(this.nt);
+    for (let n = 0; n < this.nt; n++) this.tHours[n] = (n * dt) / 3600.0;
+
+    // Spatial kL profile
+    this.kL_x = new Float64Array(this.nx);
+    const xTrans = this.lymphStart * this.L;
+    const width = 0.05 * this.L;
+    for (let i = 0; i < this.nx; i++) {
+      this.kL_x[i] = this.kL_peak / (1.0 + Math.exp(-(this.x[i] - xTrans) / width));
+    }
+
+    // Initial Gaussian Bolus
+    this.c = [];
+    const c0 = new Float64Array(this.nx);
+    let sumRaw = 0.0;
+    for (let i = 0; i < this.nx; i++) {
+      c0[i] = Math.exp(-(this.x[i] * this.x[i]) / (2.0 * this.sigma0 * this.sigma0));
+      sumRaw += c0[i] * dx * this.A;
+    }
+    const normFactor = this.M0 / sumRaw;
+    for (let i = 0; i < this.nx; i++) c0[i] *= normFactor;
+    this.c.push(c0);
+
+    // Mass tracking
+    this.mTissue = new Float64Array(this.nt);
+    this.mCleared = new Float64Array(this.nt);
+    this.mLymph = new Float64Array(this.nt);
+    this.mTissue[0] = this.M0;
+    this.mCleared[0] = 0.0;
+    this.mLymph[0] = 0.0;
+
+    // Discretization matrix setup (Backward Euler)
+    const diff = this.D / (dx * dx);
+    const adv = this.u / dx;
+    const a = new Float64Array(this.nx);
+    const b = new Float64Array(this.nx);
+    const cDiag = new Float64Array(this.nx);
+
+    for (let i = 0; i < this.nx; i++) {
+      const react = this.ku + this.kL_x[i];
+      if (i === 0) {
+        b[i] = 1.0 + dt * (diff + adv + react);
+        cDiag[i] = -dt * diff;
+      } else if (i === this.nx - 1) {
+        a[i] = -dt * (diff + adv);
+        b[i] = 1.0 + dt * (diff + (this.alpha_L + this.u) / dx + react);
+      } else {
+        a[i] = -dt * (diff + adv);
+        b[i] = 1.0 + dt * (2.0 * diff + adv + react);
+        cDiag[i] = -dt * diff;
+      }
+    }
+
+    let cumClr = 0.0;
+    let cumLym = 0.0;
+
+    for (let n = 1; n < this.nt; n++) {
+      const prevC = this.c[n - 1];
+      const nextC = this.solveTridiagonal(a, b, cDiag, prevC);
+      for (let i = 0; i < this.nx; i++) if (nextC[i] < 0) nextC[i] = 0;
+      this.c.push(nextC);
+
+      // Mass accumulation
+      let stepClr = 0.0;
+      let stepLym = 0.0;
+      for (let i = 0; i < this.nx; i++) {
+        stepClr += this.ku * nextC[i] * dx * this.A * dt;
+        stepLym += this.kL_x[i] * nextC[i] * dx * this.A * dt;
+      }
+      stepLym += (this.alpha_L + this.u) * nextC[this.nx - 1] * this.A * dt;
+
+      cumClr += stepClr;
+      cumLym += stepLym;
+
+      let tMass = 0.0;
+      for (let i = 0; i < this.nx; i++) tMass += nextC[i] * dx * this.A;
+      this.mTissue[n] = tMass;
+      this.mCleared[n] = cumClr;
+      this.mLymph[n] = cumLym;
+    }
+  }
+
+  solveTridiagonal(a, b, c, d) {
+    const n = d.length;
+    const cp = new Float64Array(n);
+    const dp = new Float64Array(n);
+
+    let denom = b[0];
+    cp[0] = c[0] / denom;
+    dp[0] = d[0] / denom;
+
+    for (let i = 1; i < n; i++) {
+      denom = b[i] - a[i] * cp[i - 1];
+      cp[i] = i < n - 1 ? c[i] / denom : 0.0;
+      dp[i] = (d[i] - a[i] * dp[i - 1]) / denom;
+    }
+
+    const x = new Float64Array(n);
+    x[n - 1] = dp[n - 1];
+    for (let i = n - 2; i >= 0; i--) {
+      x[i] = dp[i] - cp[i] * x[i + 1];
+    }
+    return x;
+  }
+}
+
+// Global App State
+let solver = null;
+let chartSpatial = null;
+let chartMass = null;
+let isPlaying = false;
+let animTimer = null;
+let currentTimeHour = 0.0;
+
+function getCurrentParams() {
+  const logD = parseFloat(document.getElementById('input-logD').value);
+  const u_um = parseFloat(document.getElementById('input-u').value);
+  const logku = parseFloat(document.getElementById('input-logku').value);
+  const logkL = parseFloat(document.getElementById('input-logkL').value);
+  const sigma_mm = parseFloat(document.getElementById('input-sigma').value);
+  const m0 = parseFloat(document.getElementById('input-m0').value);
+
+  return {
+    D: Math.pow(10, logD),
+    u: u_um * 1e-4, // um/s to cm/s
+    ku: Math.pow(10, logku),
+    kL_peak: Math.pow(10, logkL),
+    sigma0: sigma_mm / 10.0, // mm to cm
+    M0: m0,
+    L: 0.5
+  };
+}
+
+function updateDisplays(params) {
+  document.getElementById('val-D').innerText = `${(params.D * 1e9).toFixed(2)} × 10⁻⁹ cm²/s`;
+  document.getElementById('val-u').innerText = `${(params.u * 1e4).toFixed(2)} µm/s`;
+  document.getElementById('val-ku').innerText = `${(params.ku * 1e5).toFixed(2)} × 10⁻⁵ s⁻¹`;
+  document.getElementById('val-kL').innerText = `${(params.kL_peak * 1e4).toFixed(2)} × 10⁻⁴ s⁻¹`;
+  document.getElementById('val-sigma').innerText = `${(params.sigma0 * 10).toFixed(2)} mm`;
+  document.getElementById('val-m0').innerText = `${params.M0.toFixed(1)} µg`;
+
+  // Dimensionless numbers
+  const pe = (params.u * params.L) / params.D;
+  const dau = (params.ku * params.L * params.L) / params.D;
+  const dal = (params.kL_peak * params.L * params.L) / params.D;
+
+  document.getElementById('disp-pe').innerText = pe.toFixed(1);
+  document.getElementById('disp-dau').innerText = dau.toFixed(2);
+  document.getElementById('disp-dal').innerText = dal.toFixed(1);
+
+  let peText = "Balanced (Pe ≈ 1)";
+  if (pe > 10) peText = "Advection Dominated (Pe ≫ 1)";
+  else if (pe < 0.2) peText = "Diffusion Dominated (Pe ≪ 1)";
+  document.getElementById('disp-pe-sub').innerText = peText;
+
+  let daText = "Rapid Transit Favored (Daᵤ < 1)";
+  if (dau > 1.0) daText = "Depot Trapping Favored (Daᵤ > 1)";
+  document.getElementById('disp-dau-sub').innerText = daText;
+}
+
+function initCharts() {
+  const ctxSpatial = document.getElementById('chart-spatial').getContext('2d');
+  const ctxMass = document.getElementById('chart-mass').getContext('2d');
+
+  chartSpatial = new Chart(ctxSpatial, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Current c(x, t)',
+          data: [],
+          borderColor: '#38bdf8',
+          backgroundColor: 'rgba(56, 189, 248, 0.1)',
+          fill: true,
+          borderWidth: 2.5,
+          tension: 0.1,
+          pointRadius: 0
+        },
+        {
+          label: 'Initial Bolus (t = 0)',
+          data: [],
+          borderColor: '#64748b',
+          borderDash: [5, 5],
+          borderWidth: 1.5,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: {
+          title: { display: true, text: 'Distance from Injection x (mm)', color: '#94a3b8' },
+          grid: { color: '#334155' },
+          ticks: { color: '#cbd5e1' }
+        },
+        y: {
+          title: { display: true, text: 'Concentration (µg/cm³)', color: '#94a3b8' },
+          grid: { color: '#334155' },
+          ticks: { color: '#cbd5e1' },
+          min: 0
+        }
+      },
+      plugins: {
+        legend: { labels: { color: '#f1f5f9' } }
+      }
+    }
+  });
+
+  chartMass = new Chart(ctxMass, {
+    type: 'line',
+    data: {
+      labels: [],
+      datasets: [
+        {
+          label: 'Mtissue: Muscle Depot',
+          data: [],
+          borderColor: '#3b82f6',
+          borderWidth: 2,
+          pointRadius: 0
+        },
+        {
+          label: 'Mcleared: Cellular Uptake',
+          data: [],
+          borderColor: '#ef4444',
+          borderWidth: 2,
+          pointRadius: 0
+        },
+        {
+          label: 'Mlymph: Draining Lymph',
+          data: [],
+          borderColor: '#22c55e',
+          borderWidth: 2.5,
+          pointRadius: 0
+        },
+        {
+          label: 'Total Dose Check (M₀)',
+          data: [],
+          borderColor: '#f59e0b',
+          borderDash: [4, 4],
+          borderWidth: 1.5,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: {
+          title: { display: true, text: 'Elapsed Time (hours)', color: '#94a3b8' },
+          grid: { color: '#334155' },
+          ticks: { color: '#cbd5e1' }
+        },
+        y: {
+          title: { display: true, text: 'Mass (µg)', color: '#94a3b8' },
+          grid: { color: '#334155' },
+          ticks: { color: '#cbd5e1' },
+          min: 0
+        }
+      },
+      plugins: {
+        legend: { labels: { color: '#f1f5f9' } }
+      }
+    }
+  });
+}
+
+function updateVisuals() {
+  const params = getCurrentParams();
+  updateDisplays(params);
+  solver = new RADSolver(params);
+
+  // Update Mass Chart
+  const timeLabels = [];
+  const tissueData = [];
+  const clearedData = [];
+  const lymphData = [];
+  const totalData = [];
+
+  for (let n = 0; n < solver.nt; n += 2) {
+    timeLabels.push(solver.tHours[n].toFixed(1));
+    tissueData.push(solver.mTissue[n]);
+    clearedData.push(solver.mCleared[n]);
+    lymphData.push(solver.mLymph[n]);
+    totalData.push(solver.mTissue[n] + solver.mCleared[n] + solver.mLymph[n]);
+  }
+
+  chartMass.data.labels = timeLabels;
+  chartMass.data.datasets[0].data = tissueData;
+  chartMass.data.datasets[1].data = clearedData;
+  chartMass.data.datasets[2].data = lymphData;
+  chartMass.data.datasets[3].data = totalData;
+  chartMass.update('none');
+
+  // Update Spatial Chart for current time
+  updateSpatialPlot();
+  updateMetricsTable();
+}
+
+function updateSpatialPlot() {
+  if (!solver) return;
+  const timeIndex = Math.min(
+    Math.floor((currentTimeHour / solver.tMaxH) * (solver.nt - 1)),
+    solver.nt - 1
+  );
+
+  const xLabels = [];
+  const currentC = [];
+  const initialC = [];
+
+  for (let i = 0; i < solver.nx; i++) {
+    xLabels.push((solver.x[i] * 10).toFixed(2));
+    currentC.push(solver.c[timeIndex][i]);
+    initialC.push(solver.c[0][i]);
+  }
+
+  chartSpatial.data.labels = xLabels;
+  chartSpatial.data.datasets[0].data = currentC;
+  chartSpatial.data.datasets[0].label = `c(x, t) at t = ${currentTimeHour.toFixed(1)} h`;
+  chartSpatial.data.datasets[1].data = initialC;
+  chartSpatial.update('none');
+}
+
+function updateMetricsTable() {
+  const m0 = solver.M0;
+  const tPoints = [6, 24, 48, 72];
+  let html = "";
+
+  tPoints.forEach(tp => {
+    const idx = Math.min(Math.floor((tp / solver.tMaxH) * (solver.nt - 1)), solver.nt - 1);
+    const tis = solver.mTissue[idx];
+    const clr = solver.mCleared[idx];
+    const lym = solver.mLymph[idx];
+    const tot = tis + clr + lym;
+
+    html += `
+      <tr>
+        <td style="font-weight: 600; color: #fff;">t = ${tp} hours</td>
+        <td>${tis.toFixed(2)} µg (${(tis/m0*100).toFixed(1)}%)</td>
+        <td>${clr.toFixed(2)} µg (${(clr/m0*100).toFixed(1)}%)</td>
+        <td style="font-weight: 600; color: #4ade80;">${lym.toFixed(2)} µg (${(lym/m0*100).toFixed(1)}%)</td>
+        <td style="color: #94a3b8;">${tot.toFixed(2)} µg (100.0%)</td>
+      </tr>
+    `;
+  });
+
+  document.getElementById('metrics-tbody').innerHTML = html;
+}
+
+function onParamChange() {
+  updateVisuals();
+}
+
+function onTimeChange() {
+  currentTimeHour = parseFloat(document.getElementById('input-time').value);
+  document.getElementById('val-time').innerText = `${currentTimeHour.toFixed(1)} hours`;
+  updateSpatialPlot();
+}
+
+function scrubTime(targetH) {
+  currentTimeHour = targetH;
+  document.getElementById('input-time').value = targetH;
+  document.getElementById('val-time').innerText = `${targetH.toFixed(1)} hours`;
+  updateSpatialPlot();
+}
+
+function togglePlay() {
+  isPlaying = !isPlaying;
+  const btn = document.getElementById('btn-play');
+  if (isPlaying) {
+    btn.innerText = "⏸ Pause";
+    animTimer = setInterval(() => {
+      currentTimeHour += 0.5;
+      if (currentTimeHour > 72) currentTimeHour = 0;
+      document.getElementById('input-time').value = currentTimeHour;
+      document.getElementById('val-time').innerText = `${currentTimeHour.toFixed(1)} hours`;
+      updateSpatialPlot();
+    }, 40);
+  } else {
+    btn.innerText = "▶ Play Simulation";
+    clearInterval(animTimer);
+  }
+}
+
+function applyPreset(name) {
+  document.querySelectorAll('.btn-pill').forEach(b => b.classList.remove('active'));
+  if (event && event.target) event.target.classList.add('active');
+
+  if (name === 'mc3') {
+    document.getElementById('input-logD').value = -8.30; // 5.0e-9
+    document.getElementById('input-u').value = 1.20;     // 1.2 um/s
+    document.getElementById('input-logku').value = -5.70; // 2.0e-6
+    document.getElementById('input-logkL').value = -3.30; // 5.0e-4
+    document.getElementById('input-sigma').value = 0.80;
+    document.getElementById('input-m0').value = 30;
+  } else if (name === 'dog') {
+    document.getElementById('input-logD').value = -8.60; // 2.5e-9
+    document.getElementById('input-u').value = 0.30;     // 0.3 um/s
+    document.getElementById('input-logku').value = -4.22; // 6.0e-5 (high depot uptake)
+    document.getElementById('input-logkL').value = -4.10; // 8.0e-5
+    document.getElementById('input-sigma').value = 0.80;
+    document.getElementById('input-m0').value = 30;
+  } else if (name === 'convection') {
+    document.getElementById('input-logD').value = -8.50;
+    document.getElementById('input-u').value = 2.50;     // Strong 2.5 um/s
+    document.getElementById('input-logku').value = -5.50;
+    document.getElementById('input-logkL').value = -3.00;
+  } else if (name === 'diffusion') {
+    document.getElementById('input-logD').value = -8.00; // 1e-8
+    document.getElementById('input-u').value = 0.00;     // Pure diffusion
+    document.getElementById('input-logku').value = -5.50;
+    document.getElementById('input-logkL').value = -3.50;
+  }
+  updateVisuals();
+}
+
+function resetDefaults() {
+  document.getElementById('input-logD').value = -8.30;
+  document.getElementById('input-u').value = 1.00;
+  document.getElementById('input-logku').value = -5.00;
+  document.getElementById('input-logkL').value = -3.50;
+  document.getElementById('input-sigma').value = 0.80;
+  document.getElementById('input-m0').value = 30;
+  scrubTime(0);
+  updateVisuals();
+}
+
+window.onload = function() {
+  initCharts();
+  updateVisuals();
+};
+</script>
+
+</body>
+</html>
