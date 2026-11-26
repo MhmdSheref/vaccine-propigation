@@ -181,3 +181,113 @@ def test_dose_linearity_vs_saturation():
     frac_sat_10 = res_sat_10["M_lymph"][-1] / 10.0
     frac_sat_100 = res_sat_100["M_lymph"][-1] / 100.0
     assert frac_sat_100 > frac_sat_10, "Saturated uptake should permit higher fractional escape at high dose"
+
+
+def test_spherical_mass_conservation():
+    """Verify strict global mass conservation in 1D spherical coordinates with 1/r^2 radial flow."""
+    M0 = 50.0  # ug
+    model = RADModel(
+        M0=M0,
+        L=0.5,
+        D=5e-9,
+        u=1.0e-4,  # 1.0 um/s peak at r = sigma0
+        ku=1e-5,
+        kL_peak=5e-4,
+        sigma0=0.1,
+        alpha_L=1e-4,
+        geometry="spherical",
+        velocity_profile="radial_decay",
+    )
+
+    result = solve_rad_pde(model, t_max_hours=48.0, n_x=100, n_t=300)
+
+    assert np.isclose(result["M_tissue"][0], M0, rtol=1e-10)
+    assert np.isclose(result["M_cleared"][0], 0.0)
+    assert np.isclose(result["M_lymph"][0], 0.0)
+
+    total_mass = result["M_tissue"] + result["M_cleared"] + result["M_lymph"]
+    max_mass_error = np.max(np.abs(total_mass - M0) / M0)
+    assert max_mass_error < 1e-10, f"Spherical max mass error {max_mass_error:.2e} exceeds tolerance"
+
+
+def test_spherical_pure_diffusion_analytical():
+    """In 3D spherical pure diffusion, <r^2(t)> = <r^2(0)> + 6*D*t and c(r,t) matches 3D Gaussian."""
+    D = 1e-6  # cm^2/s (fast enough for noticeable spreading in 200 s)
+    sigma0 = 0.1  # cm
+    M0 = 20.0
+    t_sec = 200.0
+
+    model = RADModel(
+        M0=M0,
+        L=1.5,  # wide sphere so outer boundary is negligible
+        D=D,
+        u=0.0,
+        ku=0.0,
+        kL_peak=0.0,
+        alpha_L=0.0,
+        sigma0=sigma0,
+        geometry="spherical",
+    )
+
+    res = solve_rad_pde(model, t_max_hours=t_sec / 3600.0, n_x=150, n_t=200)
+    r = res["x"]
+    V = res["cell_volumes"]
+    c0 = res["c"][0, :]
+    c_end = res["c"][-1, :]
+
+    # 3D mean-squared radius: <r^2> = sum(r^2 * c * V) / sum(c * V)
+    r2_0 = np.sum((r**2) * c0 * V) / np.sum(c0 * V)
+    r2_end = np.sum((r**2) * c_end * V) / np.sum(c_end * V)
+
+    expected_delta_r2 = 6.0 * D * t_sec
+    actual_delta_r2 = r2_end - r2_0
+    assert np.isclose(actual_delta_r2, expected_delta_r2, rtol=0.05)
+
+    # Compare concentration profile directly to 3D Gaussian analytic solution
+    var_t = sigma0**2 + 2.0 * D * t_sec
+    c_analytic = (M0 / ((2.0 * np.pi * var_t) ** 1.5)) * np.exp(-(r**2) / (2.0 * var_t))
+    # Check relative L2 error across the profile
+    rel_l2 = np.linalg.norm(c_end - c_analytic) / np.linalg.norm(c_analytic)
+    assert rel_l2 < 0.03, f"3D spherical analytical L2 error {rel_l2:.4f} too high"
+
+
+def test_spherical_radial_velocity_decay():
+    """Verify radial_decay velocity profile goes to 0 at r=0, peaks at r=sigma0, and decays as 1/r^2."""
+    sigma0 = 0.1
+    u_peak = 2.0e-4
+    model = RADModel(
+        M0=30.0,
+        L=0.5,
+        D=5e-9,
+        u=u_peak,
+        sigma0=sigma0,
+        geometry="spherical",
+        velocity_profile="radial_decay",
+    )
+    res = solve_rad_pde(model, t_max_hours=1.0, n_x=100, n_t=10)
+    u_faces = res["u_faces"]
+    r_faces = res["r_faces"]
+
+    # At r = 0, radial velocity must be 0
+    assert np.isclose(u_faces[0], 0.0)
+    # At r = sigma0 (index 20 since dr = 0.005, 20 * 0.005 = 0.1), u == u_peak
+    idx_sigma = int(np.argmin(np.abs(r_faces - sigma0)))
+    assert np.isclose(u_faces[idx_sigma], u_peak, rtol=1e-6)
+    # At r = 2*sigma0 = 0.2, u == u_peak / 4
+    idx_2sigma = int(np.argmin(np.abs(r_faces - 2.0 * sigma0)))
+    assert np.isclose(u_faces[idx_2sigma], u_peak / 4.0, rtol=1e-6)
+    # At r = L = 0.5 (5 * sigma0), u == u_peak / 25
+    assert np.isclose(u_faces[-1], u_peak / 25.0, rtol=1e-6)
+
+
+def test_spherical_opposing_velocity():
+    """Verify opposing radial velocity (u < 0) in spherical coordinates conserves mass and suppresses drainage."""
+    fwd = RADModel(M0=30.0, L=0.5, D=5e-9, u=1.0e-4, ku=1e-5, kL_peak=3e-4, geometry="spherical")
+    rev = RADModel(M0=30.0, L=0.5, D=5e-9, u=-1.0e-4, ku=1e-5, kL_peak=3e-4, geometry="spherical")
+
+    res_fwd = solve_rad_pde(fwd, t_max_hours=24.0, n_x=80, n_t=200)
+    res_rev = solve_rad_pde(rev, t_max_hours=24.0, n_x=80, n_t=200)
+
+    tot_rev = res_rev["M_tissue"] + res_rev["M_cleared"] + res_rev["M_lymph"]
+    assert np.allclose(tot_rev, 30.0, rtol=1e-10)
+    assert res_rev["M_lymph"][-1] < res_fwd["M_lymph"][-1]

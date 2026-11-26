@@ -57,6 +57,14 @@ class RADModel:
     # Default is infinity (pure linear first-order kinetics)
     km_uptake: float = float("inf")
 
+    # Spatial coordinate geometry: "cartesian" (flat 1D) or "spherical" (1D radial r in [0, L])
+    geometry: str = "cartesian"
+
+    # Radial velocity profile for spherical geometry:
+    # "radial_decay": u(r) = u*(r/sigma0) for r <= sigma0, u*(sigma0/r)^2 for r > sigma0
+    # "uniform": constant u(r) = u across all radial shells
+    velocity_profile: str = "radial_decay"
+
 
 def calculate_dimensionless_numbers(
     D: float, u: float, ku: float, kL: float, L: float
@@ -118,26 +126,63 @@ def solve_rad_pde(
 ) -> dict[str, np.ndarray]:
     """Solve the 1D Reaction-Advection-Diffusion PDE using a conservative Finite Volume scheme.
 
-    Uses an upwind advection + central diffusion discretization with implicit time integration,
-    guaranteeing stability and strict conservation of total dose mass M0.
+    Supports both flat 1D Cartesian coordinates (x in [0, L]) and 1D spherically symmetric
+    radial coordinates (r in [0, L]) with exact shell-volume conservation.
+    Uses upwind advection + central diffusion with implicit Backward Euler time integration,
+    guaranteeing unconditional stability, non-negativity, and strict mass conservation.
     """
+    if model.geometry not in ("cartesian", "spherical"):
+        raise ValueError(f"Unsupported geometry '{model.geometry}'. Expected 'cartesian' or 'spherical'.")
+    if model.velocity_profile not in ("radial_decay", "uniform"):
+        raise ValueError(
+            f"Unsupported velocity_profile '{model.velocity_profile}'. Expected 'radial_decay' or 'uniform'."
+        )
+
     L = model.L
     dx = L / n_x
-    x_centers = (np.arange(n_x) + 0.5) * dx
+    r_faces = np.arange(n_x + 1, dtype=float) * dx
+    x_centers = (np.arange(n_x, dtype=float) + 0.5) * dx
 
     t_max_seconds = t_max_hours * 3600.0
     dt = t_max_seconds / (n_t - 1)
     t_seconds = np.linspace(0.0, t_max_seconds, n_t)
     t_hours = t_seconds / 3600.0
 
+    # Geometry-dependent face areas S (length n_x + 1), cell volumes V (length n_x),
+    # and face velocities u_faces (length n_x + 1).
+    if model.geometry == "cartesian":
+        face_areas = np.full(n_x + 1, model.A, dtype=float)
+        cell_volumes = np.full(n_x, model.A * dx, dtype=float)
+        u_faces = np.full(n_x + 1, model.u, dtype=float)
+    else:
+        # Spherical shell geometry: S_f = 4*pi*r_f^2, V_i = (4/3)*pi*(r_{i+1}^3 - r_i^3)
+        face_areas = 4.0 * np.pi * (r_faces**2)
+        cell_volumes = (4.0 / 3.0) * np.pi * (r_faces[1:] ** 3 - r_faces[:-1] ** 3)
+
+        if model.velocity_profile == "radial_decay":
+            # Smooth incompressible point/bolus radial flow:
+            # Linear inside bolus core (r <= sigma0), 1/r^2 decay outside (r > sigma0)
+            sigma_ref = max(model.sigma0, 1e-12)
+            u_faces = np.where(
+                r_faces <= sigma_ref,
+                model.u * (r_faces / sigma_ref),
+                model.u * ((sigma_ref / np.maximum(r_faces, 1e-12)) ** 2),
+            )
+        else:
+            u_faces = np.full(n_x + 1, model.u, dtype=float)
+            u_faces[0] = 0.0
+
+    u_plus = np.maximum(u_faces, 0.0)
+    u_minus = np.minimum(u_faces, 0.0)
+
     # Spatially distributed lymphatic entry profile kL(x)
     x_trans = model.lymph_start_fraction * L
     width = spatial_kL_transition_width * L
     kL_x = model.kL_peak / (1.0 + np.exp(-(x_centers - x_trans) / width))
 
-    # Initial Gaussian condition normalized so sum(c * dx * A) == M0
+    # Initial Gaussian condition normalized so sum(c * V) == M0 exactly
     raw_gauss = np.exp(-(x_centers**2) / (2.0 * (model.sigma0**2)))
-    integral_raw = np.sum(raw_gauss) * dx * model.A
+    integral_raw = np.sum(raw_gauss * cell_volumes)
     c0 = (model.M0 / integral_raw) * raw_gauss
 
     # Pre-allocate results array: c[time_step, spatial_cell]
@@ -149,60 +194,55 @@ def solve_rad_pde(
     m_cleared = np.zeros(n_t)
     m_lymph = np.zeros(n_t)
 
-    m_tissue[0] = np.sum(c[0, :]) * dx * model.A
+    m_tissue[0] = np.sum(c[0, :] * cell_volumes)
     m_cleared[0] = 0.0
     m_lymph[0] = 0.0
 
-    # Matrix assembly for implicit time step: (I - dt * operator) c^{n+1} = c^n
+    # Unified Finite-Volume implicit matrix assembly:
+    # V_i * (c_i^{n+1} - c_i^n) / dt = -(S_{i+1}*J_{i+1} - S_i*J_i) - V_i*(ku + kL_i)*c_i^{n+1}
+    # Left boundary face (f=0): S_0 * J_0 = 0 (symmetry in Cartesian; S_0 = 0 in Spherical).
+    # Right boundary face (f=n_x): J_N = (alpha_L + u_plus[N]) * c_{N-1}.
     D = model.D
-    u = model.u  # Can be positive (forward toward lymphatics) or negative (opposing)
-    u_plus = max(u, 0.0)
-    u_minus = min(u, 0.0)
     ku = model.ku
     km = model.km_uptake
     alpha_L = model.alpha_L
-
-    # Flux coefficients with upwind flux splitting:
-    # J_{i+1/2} = -D*(c_{i+1} - c_i)/dx + u_plus*c_i + u_minus*c_{i+1}
-    diff_term = D / (dx**2)
-    adv_plus = u_plus / dx
-    adv_minus = u_minus / dx
+    diff_coeff = D / dx
 
     a = np.zeros(n_x)
     b = np.zeros(n_x)
     c_diag = np.zeros(n_x)
 
     for i in range(n_x):
-        react = kL_x[i]
+        inv_V = dt / cell_volumes[i]
+        b_val = 1.0 + dt * kL_x[i]
 
-        if i == 0:
-            # Left boundary J_{-1/2} = 0 (symmetry)
-            # J_{1/2} = -D*(c_1 - c_0)/dx + u_plus*c_0 + u_minus*c_1
-            # d c_0/dt = -J_{1/2}/dx - react*c_0
-            b[i] = 1.0 + dt * (diff_term + adv_plus + react)
-            c_diag[i] = -dt * (diff_term - adv_minus)
-            a[i] = 0.0
-        elif i == n_x - 1:
-            # Right boundary J_{n_x - 1/2} = (alpha_L + u_plus) * c_{n_x - 1}
-            # J_{n_x - 3/2} = -D*(c_{n-1} - c_{n-2})/dx + u_plus*c_{n-2} + u_minus*c_{n-1}
-            a[i] = -dt * (diff_term + adv_plus)
-            b[i] = 1.0 + dt * (diff_term - adv_minus + (alpha_L + u_plus) / dx + react)
-            c_diag[i] = 0.0
+        # Left internal face f = i (zero flux at f = 0)
+        if i > 0:
+            s_left = face_areas[i]
+            a[i] = -inv_V * s_left * (diff_coeff + u_plus[i])
+            b_val += inv_V * s_left * (diff_coeff - u_minus[i])
+
+        # Right face f = i + 1
+        s_right = face_areas[i + 1]
+        if i < n_x - 1:
+            b_val += inv_V * s_right * (diff_coeff + u_plus[i + 1])
+            c_diag[i] = -inv_V * s_right * (diff_coeff - u_minus[i + 1])
         else:
-            # Interior cells:
-            a[i] = -dt * (diff_term + adv_plus)
-            b[i] = 1.0 + dt * (2.0 * diff_term + adv_plus - adv_minus + react)
-            c_diag[i] = -dt * (diff_term - adv_minus)
+            # Outer draining boundary at x = L (or r = L)
+            b_val += inv_V * s_right * (alpha_L + u_plus[-1])
+
+        b[i] = b_val
 
     # Time integration loop
     cum_cleared = 0.0
     cum_lymph = 0.0
+    s_outer = face_areas[-1]
 
     for n in range(1, n_t):
         rhs = c[n - 1, :].copy()
-        
-        # If uptake is linear (km is inf), we can incorporate ku directly into matrix b
-        # If saturating (km is finite), we linearize ku_eff = ku / (1 + c_prev / km)
+
+        # If uptake is linear (km is inf), incorporate ku directly into matrix b.
+        # If saturating (km is finite), linearize ku_eff = ku / (1 + c_prev / km).
         if np.isinf(km):
             b_eff = b + dt * ku
             c_next = solve_tridiagonal(a, b_eff, c_diag, rhs)
@@ -216,15 +256,15 @@ def solve_rad_pde(
         c_next = np.maximum(c_next, 0.0)
         c[n, :] = c_next
 
-        # Exact discrete mass conservation matching the Backward Euler operator:
-        step_cleared = np.sum(eff_ku_arr * c_next) * dx * model.A * dt
-        boundary_flux = (alpha_L + u_plus) * c_next[-1]
-        step_lymph = (np.sum(kL_x * c_next) * dx + boundary_flux) * model.A * dt
+        # Exact discrete mass conservation matching the Backward Euler finite-volume operator
+        step_cleared = np.sum(eff_ku_arr * c_next * cell_volumes) * dt
+        boundary_mass_rate = s_outer * (alpha_L + u_plus[-1]) * c_next[-1]
+        step_lymph = (np.sum(kL_x * c_next * cell_volumes) + boundary_mass_rate) * dt
 
         cum_cleared += step_cleared
         cum_lymph += step_lymph
 
-        m_tissue[n] = np.sum(c_next) * dx * model.A
+        m_tissue[n] = np.sum(c_next * cell_volumes)
         m_cleared[n] = cum_cleared
         m_lymph[n] = cum_lymph
 
@@ -235,6 +275,10 @@ def solve_rad_pde(
     return {
         "x": x_centers,
         "dx": dx,
+        "r_faces": r_faces,
+        "face_areas": face_areas,
+        "cell_volumes": cell_volumes,
+        "u_faces": u_faces,
         "t_hours": t_hours,
         "t_seconds": t_seconds,
         "c": c,
