@@ -1,0 +1,390 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=blue!70!black,
+    urlcolor=blue!70!black
+}
+
+\begin{document}
+
+\title{Investigating mRNA Lipid Nanoparticle Transport and Lymphatic Entry Through Reaction--Diffusion Modeling}
+
+\author{
+\IEEEauthorblockN{Mohamed Sheref Elezaly (91250642), Bassel Mostafa Gawdat Mostafa (91250156),\\
+Ahmed Mamdouh Anan (91250086), Hadeel Amin Temraz (91250836),\\
+Rawan Abdullah Kotb (91250265), Safinaz Mohamed Farouk (91251010)}
+\IEEEauthorblockA{Department of Systems and Biomedical Engineering, Faculty of Engineering,\\
+Cairo University, Giza, Egypt (Team Jarvis)}
+}
+
+\maketitle
+
+\begin{abstract}
+For an intramuscular mRNA vaccine to work well, its lipid nanoparticles (LNPs) have to travel from the injection site in the muscle into nearby lymphatic vessels and reach the draining lymph nodes. Imaging studies show that different LNP designs behave very differently: the standard MC3 formulation reaches lymph nodes in about 6 hours, while the positively charged DOG-IM4 formulation stays trapped in the muscle for up to 7 days. Imaging alone shows where the particles end up, but it cannot separate the effects of diffusion, fluid flow, cell uptake, and lymphatic entry. In this paper, we build and test a clear Reaction--Advection--Diffusion (RAD) model in 1D and 2D that strictly conserves total dose mass (relative error below $10^{-13}$). Using an implicit finite-volume solver, we find that fluid flow, not diffusion, moves LNPs across muscle tissue ($\mathrm{Pe} \approx 10^3\text{--}10^4$), and that the ratio of cell uptake to fluid flow ($\kappa_{\text{transit}} = k_u L / u$) decides whether a formulation drains quickly or stays trapped. We check our model against four published experimental studies (Bahl et~al., Buckley et~al., Lemdani et~al., and McCright et~al., plus Badhan et~al.). We also test what happens when fluid flows backward ($u < 0$), when local cell uptake saturates at high doses, and when particles move through a 2D anisotropic muscle plane ($D_x > D_y$) with discrete lymphatic vessels that particles can miss.
+\end{abstract}
+
+\begin{IEEEkeywords}
+mRNA vaccines, lipid nanoparticles, reaction--advection--diffusion, finite volume method, lymphatic transport, P\'eclet number, Damk\"ohler number, anisotropic tissue.
+\end{IEEEkeywords}
+
+\section{Problem Definition}
+Messenger RNA (mRNA) vaccines carried inside lipid nanoparticles (LNPs) have proven safe and effective in the clinic~\cite{Walsh2020, Baden2021}. Still, how well a vaccine works depends heavily on \emph{where} the nanoparticles end up after an arm injection~\cite{Lemdani2024, Takanashi2023}. When LNPs reach the draining lymph nodes (dLNs), immune cells there can present the antigen and build a strong antibody response. When LNPs stay stuck in the muscle, local muscle cells and macrophages absorb them, which mostly causes local soreness without driving a strong systemic response~\cite{Buckley2025, Takanashi2023}.
+
+Animal imaging studies show huge differences between formulations and injection sites. Lemdani et~al.~\cite{Lemdani2024} tracked two mRNA-LNP designs in mice and primates: the benchmark MC3 lipid moved to the lymph nodes within about 6 hours, while the positively charged DOG-IM4 lipid stayed at the injection site for up to 7 days (168~h). Buckley et~al.~\cite{Buckley2025} used $^{64}\text{Cu}$-DOTA-PET/CT scans in monkeys and saw that LNPs spread along muscle fiber bundles, left about $40\%$ of the dose in the muscle at 24~h, and drained into anywhere from one to three different lymph-node groups depending on local anatomy.
+
+To reach a lymphatic vessel, 60--100~nm LNPs have to push through the muscle extracellular matrix (ECM), which is packed with collagen fibers ($r_f \approx 20\text{--}40$~nm) and negatively charged molecules that slow particles down~\cite{Phillips1989, Stylianopoulos2010}. At the same time, slow interstitial fluid flow ($u \approx 0.1\text{--}2.0\ \mu\text{m/s}$) carries particles along pressure gradients~\cite{Swartz2007, Chary1989}. Earlier models either treat the muscle as a single well-mixed box with no spatial movement~\cite{Badhan2017, Parhiz2024}, study only one barrier such as the vessel wall~\cite{McCright2024}, or use heavy 3D multiphysics with many hard-to-measure tissue constants~\cite{Di2023}.
+
+Our goal is to build a simple, readable PDE model that:
+\begin{enumerate}
+    \item Combines diffusion, fluid flow, local cell uptake, and lymphatic entry in one mass-conserving equation.
+    \item Uses dimensionless numbers to show which physical process actually controls delivery time and efficiency.
+    \item Matches real quantitative data from four published experimental studies.
+    \item Tests realistic edge cases: backward flow, high-dose cell saturation, and a 2D anisotropic muscle plane where particles can slip past discrete lymphatic vessels.
+\end{enumerate}
+
+\section{Literature Review}
+Previous papers on LNP transport fall into three groups: animal imaging studies, compartmental pharmacokinetic (PK) models, and physical transport models. Table~\ref{tab:lit_matrix} summarizes what each paper covers compared to our project.
+
+\subsection{Animal Imaging and Biodistribution Studies}
+Pardi et~al.~\cite{Pardi2015} injected mRNA-LNPs into mice by several routes and found that intramuscular injection produces local protein expression for up to 10 days, with smaller amounts reaching the liver for 1--4 days. Bahl et~al.~\cite{Bahl2017} measured mRNA levels in mouse tissues after intramuscular injection: muscle concentration dropped with a half-life of $t_{1/2} = 18.8$~h ($C_{\max} = 5{,}680$~ng/mL), while nearby lymph nodes peaked at $t_{\max} = 8.0$~h ($C_{\max} = 2{,}120$~ng/mL, $t_{1/2} = 25.4$~h). Takanashi et~al.~\cite{Takanashi2023} showed that mRNA reaching the lymph nodes, rather than local muscle expression alone, drives the adaptive immune response. Lemdani et~al.~\cite{Lemdani2024} documented the 6-hour vs.\ 7-day split between MC3 and DOG-IM4, and Buckley et~al.~\cite{Buckley2025} quantified $40\%$ muscle retention at 24~h and multi-basin lymph drainage in monkeys. Together, these experiments show \emph{what} happens in living tissue, but imaging cannot measure diffusion, flow, and uptake separately.
+
+\subsection{Compartmental PK Models}
+Badhan et~al.~\cite{Badhan2017} modeled a cationic liposome vaccine in mice and scaled it to the human deltoid. Liposomes stayed in mouse muscle with a half-life of $22.6$~days compared to $2.62$~days for the antigen ($13.2$~days predicted in humans), and sensitivity tests showed that lymph-node exposure depended most on the fraction escaping the muscle. Parhiz et~al.~\cite{Parhiz2024} built a validated PK/PD model for intravenous mRNA-LNPs, and Zadory et~al.~\cite{Zadory2022} reviewed how injection route affects tissue distribution. Because these models treat each organ as a lumped box, they cannot show spatial spreading or fluid direction.
+
+\subsection{Tissue Diffusion, Fluid Flow, and Lymphatic Entry}
+Phillips et~al.~\cite{Phillips1989} and Stylianopoulos et~al.~\cite{Stylianopoulos2010} showed how collagen fibers and electric charge slow nanoparticle diffusion in tissue by 5--20$\times$ compared to free water ($D_0$). Chary and Jain~\cite{Chary1989} measured resting interstitial fluid speed directly in tissue ($u \approx 0.6\ \mu\text{m/s}$), and Swartz and Fleury~\cite{Swartz2007} established the typical physiological range of $0.1\text{--}2.0\ \mu\text{m/s}$. At the lymphatic wall, McCright et~al.~\cite{McCright2022, McCright2024} grew human lymphatic endothelial cell layers under $1\ \mu\text{m/s}$ flow and fitted a three-compartment kinetic model. They found that active transport through the cells dominates over passive leaks between cells, and that smaller, densely PEG-coated neutral particles cross best (40~nm dense PEG $7.9\%$ vs.\ low PEG $5.5\%$; 100~nm dense PEG $5.3\%$ vs.\ low PEG $4.1\%$; barrier disruption with smoke extract $8.3\%$). Finally, Di et~al.~\cite{Di2023} built a 3D multiphysics simulation of intramuscular LNPs coupling fluid pressure, tissue deformation, and uptake. Our work takes a simpler, more transparent route so every parameter's effect is easy to see and test.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\caption{Transport Processes Covered by Reviewed Studies ($\bullet$: Covered, $\circ$: Partial, $-$: Not Covered)}
+\label{tab:lit_matrix}
+\begin{tabularx}{\columnwidth}{@{}X c c c c c c@{}}
+\toprule
+\textbf{Study} & \textbf{Diff.} & \textbf{Flow} & \textbf{Uptake} & \textbf{Lymph} & \textbf{Form.} & \textbf{Sens.} \\
+\midrule
+Pardi (2015)~\cite{Pardi2015} & $-$ & $-$ & $\circ$ & $\circ$ & $-$ & $-$ \\
+Bahl (2017)~\cite{Bahl2017} & $-$ & $-$ & $\circ$ & $\bullet$ & $-$ & $-$ \\
+Badhan (2017)~\cite{Badhan2017} & $-$ & $\circ$ & $\bullet$ & $\bullet$ & $-$ & $\bullet$ \\
+Lemdani (2024)~\cite{Lemdani2024} & $-$ & $-$ & $-$ & $\circ$ & $\bullet$ & $-$ \\
+Buckley (2025)~\cite{Buckley2025} & $-$ & $-$ & $\circ$ & $\bullet$ & $-$ & $-$ \\
+Takanashi (2023)~\cite{Takanashi2023} & $-$ & $\circ$ & $\circ$ & $\bullet$ & $\circ$ & $-$ \\
+Parhiz (2024)~\cite{Parhiz2024} & $-$ & $-$ & $\circ$ & $-$ & $\bullet$ & $-$ \\
+McCright (2024)~\cite{McCright2024} & $-$ & $\circ$ & $\bullet$ & $\bullet$ & $\bullet$ & $-$ \\
+Stylianopoulos (2010)~\cite{Stylianopoulos2010} & $\bullet$ & $-$ & $-$ & $-$ & $\circ$ & $-$ \\
+Di (2023)~\cite{Di2023} & $\bullet$ & $\bullet$ & $\bullet$ & $\bullet$ & $\circ$ & $\circ$ \\
+\midrule
+\textbf{This work (1D + 2D)} & $\bullet$ & $\bullet$ & $\bullet$ & $\bullet$ & $\bullet$ & $\bullet$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Math Model and Methodology}
+
+\subsection{1D Reaction--Advection--Diffusion Equation}
+We first model the shortest path $x \in [0, L]$ from the center of the injection ($x = 0$) to a draining lymphatic vessel ($x = L$, Fig.~\ref{fig:tikz_domain}). The local LNP concentration $c(x, t)$ ($\mu\text{g/cm}^3$) follows one PDE with four physical terms:
+\begin{equation}
+\label{eq:rad1d}
+\frac{\partial c}{\partial t} = \underbrace{D \frac{\partial^2 c}{\partial x^2}}_{\text{Spreading out}} - \underbrace{u \frac{\partial c}{\partial x}}_{\text{Fluid drift}} - \underbrace{k_u c}_{\text{Cell uptake}} - \underbrace{k_L(x) c}_{\text{Lymph entry}}
+\end{equation}
+Here $D$ is effective diffusivity in muscle ($\text{cm}^2/\text{s}$), $u$ is interstitial fluid speed ($\text{cm/s}$), $k_u$ is the rate at which local cells absorb particles ($\text{s}^{-1}$), and $k_L(x)$ is the lymphatic entry rate ($\text{s}^{-1}$), which turns on near the vessel ($x \to L$).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[>=Stealth, font=\scriptsize, scale=0.96]
+    \fill[black!4] (0.5, 0.8) rectangle (4.7, 2.6);
+    \fill[teal!10] (4.7, 0.8) rectangle (6.6, 2.6);
+    \fill[teal!22] (6.6, 0.8) rectangle (7.65, 2.6);
+
+    \draw[black!70, line width=0.6pt] (0.5, 2.6) -- (7.65, 2.6);
+    \draw[black!85, line width=0.7pt, ->] (0.5, 0.8) -- (8.05, 0.8) node[right] {$x$};
+
+    \draw[black!85, line width=1.0pt] (0.5, 0.8) -- (0.5, 2.6);
+    \draw[black!45, dashed, line width=0.6pt] (4.7, 0.8) -- (4.7, 2.6);
+    \draw[teal!70!black, line width=1.1pt] (6.6, 0.8) -- (6.6, 2.6);
+    \draw[teal!50!black, line width=0.6pt] (7.65, 0.8) -- (7.65, 2.6);
+
+    \node[black!80] at (2.6, 2.38) {\textbf{Muscle Interstitium (ECM)}};
+    \node[teal!60!black] at (5.65, 2.38) {\textbf{Basin}};
+    \node[teal!60!black, rotate=90] at (7.30, 1.70) {\textbf{Lymph Lumen}};
+
+    \node[above, align=center, black!80] at (0.5, 2.62) {No-flux\\$J(0,t)=0$};
+    \node[above, align=center, teal!60!black] at (6.6, 2.62) {Robin wall\\$x=L$};
+
+    \fill[blue!60!cyan, opacity=0.20]
+        (0.5, 0.8) --
+        plot[domain=0.5:2.15, samples=40] (\x, {0.8 + 1.28*exp(-2.8*(\x-0.5)^2)}) --
+        (2.15, 0.8) -- cycle;
+    \draw[blue!70!black, line width=1.0pt]
+        plot[domain=0.5:2.15, samples=40] (\x, {0.8 + 1.28*exp(-2.8*(\x-0.5)^2)});
+    \node[blue!70!black] at (1.58, 1.92) {$c(x,0)$};
+
+    \draw[black!85, line width=1.1pt, ->] (2.25, 1.68) -- (4.45, 1.68);
+    \node[above, black!90] at (3.35, 1.72) {Advection: $-u\,\partial_x c$};
+    \node[below, black!70] at (3.35, 1.62) {Diffusion: $D\,\partial_{xx} c$};
+
+    \draw[red!70!black, line width=0.95pt, ->] (3.35, 1.15) -- (3.35, 0.30);
+    \node[below, red!70!black] at (3.35, 0.30) {Cell uptake: $-k_u c$ ($M_{\text{cleared}}$)};
+
+    \draw[teal!65!black, line width=0.95pt, ->] (5.55, 1.80) -- (5.55, 1.05);
+    \node[above, teal!65!black] at (5.55, 1.80) {$-k_L(x)c$};
+
+    \draw[teal!65!black, line width=1.1pt, ->] (6.20, 1.55) -- (6.92, 1.55);
+    \node[below, teal!65!black] at (6.65, 0.30) {$J_{\text{out}} = (\alpha_L + u^+)c$};
+
+    \draw[black!85] (0.5, 0.8) -- (0.5, 0.68) node[below] {$0$};
+    \draw[black!85] (4.7, 0.8) -- (4.7, 0.68) node[below] {$0.7L$};
+    \draw[black!85] (6.6, 0.8) -- (6.6, 0.68) node[below] {$L$};
+\end{tikzpicture}
+\caption{One-dimensional transport domain from the injection center ($x = 0$) across muscle tissue ($x \in [0, 0.7L]$) and the lymphatic basin ($x \in [0.7L, L]$) into the draining lymphatic vessel.}
+\label{fig:tikz_domain}
+\end{figure}
+
+\subsection{Initial Condition, Boundary Conditions, and Mass Balance}
+\begin{itemize}
+    \item \textbf{Initial Dose ($t = 0$):} Right after injection, the dose $M_0$ sits as a Gaussian bell centered at $x = 0$:
+    \begin{align}
+    c(x, 0) &= \frac{M_0}{A \sqrt{2\pi \sigma_0^2}} \exp\left(-\frac{x^2}{2\sigma_0^2}\right), \nonumber \\
+    A \int_0^L c(x, 0)\,dx &\equiv M_0
+    \end{align}
+    \item \textbf{Center Symmetry ($x = 0$):} No mass crosses the left edge:
+    \begin{equation}
+    -D \left.\frac{\partial c}{\partial x}\right|_{x=0} + u c(0, t) = 0
+    \end{equation}
+    \item \textbf{Lymphatic Exit ($x = L$):} Particles reaching $x = L$ leave into the lymphatic vessel through wall permeability $\alpha_L$ plus outward fluid flow:
+    \begin{align}
+    -D \left.\frac{\partial c}{\partial x}\right|_{x=L} &= \alpha_L c(L, t), \nonumber \\
+    J_{\text{out}}(L, t) &= (\alpha_L + u^+) c(L, t)
+    \end{align}
+    \item \textbf{Lymphatic Zone $k_L(x)$:} Smooth sigmoid ramp across the capillary region ($x_{\text{trans}} = 0.7L$, $w = 0.05L$):
+    \begin{equation}
+    k_L(x) = k_{L,\text{peak}} \left[ 1 + \exp\left(-\frac{x - x_{\text{trans}}}{w}\right) \right]^{-1}
+    \end{equation}
+\end{itemize}
+Because no particles are created or lost, the injected dose $M_0$ always splits cleanly into three pools:
+\begin{equation}
+M_0 \equiv M_{\text{tissue}}(t) + M_{\text{cleared}}(t) + M_{\text{lymph}}(t) \quad \forall t \ge 0
+\end{equation}
+Table~\ref{tab:params} lists all parameter ranges and their literature sources.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\caption{Model Parameters, Ranges, and Literature Sources}
+\label{tab:params}
+\begin{tabularx}{\columnwidth}{@{}l l l l X@{}}
+\toprule
+\textbf{Sym.} & \textbf{Parameter} & \textbf{Range (Base)} & \textbf{Units} & \textbf{Source} \\
+\midrule
+$D$ & Effective diff. & $10^{-9}\text{--}10^{-8}$ ($5\times 10^{-9}$) & $\text{cm}^2/\text{s}$ & Phillips~\cite{Phillips1989}, Di~\cite{Di2023} \\
+$u$ & Fluid speed & $0.1\text{--}2.0$ ($1.0$) & $\mu\text{m/s}$ & Swartz~\cite{Swartz2007}, Chary~\cite{Chary1989} \\
+$k_u$ & Cell uptake & $10^{-6}\text{--}10^{-4}$ ($10^{-5}$) & $\text{s}^{-1}$ & Lemdani~\cite{Lemdani2024}, Buckley~\cite{Buckley2025}, Bahl~\cite{Bahl2017} \\
+$k_L$ & Lymph entry & $10^{-5}\text{--}10^{-3}$ ($2\times 10^{-4}$) & $\text{s}^{-1}$ & McCright~\cite{McCright2024}, Maisel~\cite{Maisel2023} \\
+$\alpha_L$ & Wall perm. & $10^{-6}\text{--}10^{-4}$ ($10^{-4}$) & $\text{cm/s}$ & McCright~\cite{McCright2024}, Thomas~\cite{Thomas2015} \\
+$M_0$ & mRNA dose & $10\text{--}100$ ($30$) & $\mu\text{g}$ & Walsh~\cite{Walsh2020}, Baden~\cite{Baden2021} \\
+$\sigma_0$ & Bolus radius & $0.5\text{--}1.5$ ($0.8$) & $\text{mm}$ & Di~\cite{Di2023}, Hou~\cite{Hou2021} \\
+$L$ & Path length & $0.3\text{--}0.5$ ($0.5$) & $\text{cm}$ & Skalak~\cite{Skalak1984}, Schmid~\cite{Schmid1990} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Dimensionless Numbers and Numerical Solver}
+Scaling space by $L$ ($x^* = x/L$), time by $L^2/D$ ($t^* = t D / L^2$), and concentration by $c_0$ gives:
+\begin{equation}
+\frac{\partial c^*}{\partial t^*} + \mathrm{Pe} \frac{\partial c^*}{\partial x^*} = \frac{\partial^2 c^*}{\partial x^{*2}} - \left(\mathrm{Da}_u + \mathrm{Da}_L(x^*)\right) c^*
+\end{equation}
+Two ratios tell the whole story:
+\begin{enumerate}
+    \item \textbf{P\'eclet Number ($\mathrm{Pe} = uL/D$):} Compares fluid flow to diffusion. With real muscle values, $\mathrm{Pe} \approx 300\text{--}60{,}000 \gg 1$, meaning fluid flow completely dominates diffusion.
+    \item \textbf{Transit Ratio ($\kappa_{\text{transit}} = \mathrm{Da}_u / \mathrm{Pe} = k_u L / u$):} Compares cell uptake speed to fluid transit speed. When $\kappa_{\text{transit}} \ll 1$, particles outrun local cells and reach the lymphatics. When $\kappa_{\text{transit}} \gtrsim 1$, local cells capture most of the dose first.
+\end{enumerate}
+
+We solve~\eqref{eq:rad1d} on a finite-volume grid of $N_x$ cells. Because flow is much stronger than diffusion, standard central differencing creates numerical wiggles. We avoid this by using upwind velocity splitting ($u^+ = \max(u, 0)$, $u^- = \min(u, 0)$):
+\begin{equation}
+J^{\text{adv}}_{i+1/2} = u^+ c_i + u^- c_{i+1}, \qquad J^{\text{diff}}_{i+1/2} = -D \frac{c_{i+1} - c_i}{\Delta x}
+\end{equation}
+Combined with implicit Backward Euler time stepping, each time step reduces to a fast $O(N_x)$ tridiagonal Thomas solve. The scheme is unconditionally stable, keeps concentration non-negative, and conserves mass exactly.
+
+\subsection{Cell Saturation and 2D Anisotropic Tissue Plane}
+In the basic linear equation, doubling the dose just doubles $c(x,t)$, so the percentage reaching the lymphatics never changes. In real tissue, cells have limited uptake capacity. We test this with Michaelis--Menten saturation, $k_{u,\text{eff}} = k_u / (1 + c^n / K_m)$.
+
+In real muscle, fibers also run in one main direction, making travel easier along fibers ($D_x$) than across them ($D_y$). Also, lymphatic capillaries are discrete tubes, not a solid wall. To study both effects, we extend the solver to a 2D muscle plane $(x, y) \in [0, L_x] \times [0, L_y]$ (\texttt{pde\_model\_2d.py}):
+\begin{align}
+\frac{\partial c}{\partial t} &= D_x \frac{\partial^2 c}{\partial x^2} + D_y \frac{\partial^2 c}{\partial y^2} - u_x \frac{\partial c}{\partial x} - u_y \frac{\partial c}{\partial y} \nonumber \\
+&\quad - k_u c - \sum_k k_{L,k}(x, y) c
+\end{align}
+We solve this with implicit X-sweeps followed by implicit Y-sweeps and allow fluid to leave open outer edges. This adds a fourth tracked mass pool, \textbf{vessel bypass ($M_{\text{bypass}}$)}, for particles that miss the discrete vessels:
+\begin{equation}
+M_0 \equiv M_{\text{tissue}}(t) + M_{\text{cleared}}(t) + M_{\text{lymph}}(t) + M_{\text{bypass}}(t)
+\end{equation}
+
+\section{Experimental Work and Results}
+
+\subsection{Checking the Solver}
+Before running biological cases, we verified both 1D and 2D solvers with 16 automated \texttt{pytest} tests (Fig.~\ref{fig:verif}):
+\begin{itemize}
+    \item \textbf{Mass Conservation (Fig.~\ref{fig:verif}A):} Relative mass error stays below $1.2 \times 10^{-14}$ in 1D and $4.8 \times 10^{-15}$ in 2D over 48~hours.
+    \item \textbf{Exact Analytical Checks (Fig.~\ref{fig:verif}B, C):} Pure 1D diffusion matches $\sigma^2(t) = \sigma_0^2 + 2Dt$, pure 2D anisotropic diffusion ($D_x = 5D_y$) gives $\Delta\mathrm{Var}_x / \Delta\mathrm{Var}_y = 5.0$ within $5\%$, and pure uptake matches $M_0 e^{-k_u t}$.
+    \item \textbf{Grid Convergence (Fig.~\ref{fig:verif}D):} Halving the grid spacing $\Delta x$ halves the $L_2$ error against a fine $N_x = 800$ reference grid, confirming first-order upwind accuracy.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{numerical_verification.png}
+\caption{Solver verification checks: (A) Relative mass error below $10^{-13}$. (B) Pure diffusion variance matches $\sigma_0^2 + 2Dt$. (C) Pure cell uptake matches $M_0 e^{-k_u t}$. (D) First-order $O(\Delta x)$ mesh convergence.}
+\label{fig:verif}
+\end{figure}
+
+\subsection{Diffusion vs. Fluid Flow}
+Comparing very slow flow ($u = 0.002\ \mu\text{m/s}$, $\mathrm{Pe} = 10$) against normal tissue flow ($u = 1.2\ \mu\text{m/s}$, $\mathrm{Pe} = 20{,}000$) shows why fluid movement matters so much (Fig.~\ref{fig:diff_adv}). By diffusion alone, crossing $5$~mm takes about $34.7$~days, so local cells absorb $> 99\%$ of the dose and only \textbf{0.6\%} reaches the lymphatics in 24~h. With normal fluid flow (transit time $\sim 1.16$~h), the bolus moves forward as a wave, reaches the lymphatic zone in 1~h, and delivers \textbf{96.7\%} in 24~h.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{diffusion_vs_advection_comparison.png}
+\caption{Diffusion-limited ($\mathrm{Pe} = 10$) vs.\ flow-dominated ($\mathrm{Pe} = 20{,}000$) transport from the same starting bolus. Fluid flow delivers $96.7\%$ in 24~h, while diffusion alone delivers only $0.6\%$.}
+\label{fig:diff_adv}
+\end{figure}
+
+\subsection{Testing Against Four Published Experiments}
+To make sure our simulations reflect real biology, we tested the RAD solver against quantitative data from four published papers (Fig.~\ref{fig:lit_val}):
+\begin{enumerate}
+    \item \textbf{Bahl et~al.\ (2017) Mouse PK (Fig.~\ref{fig:lit_val}A):} Feeding our lymphatic exit flux into a simple lymph-node clearance compartment ($t_{1/2,\text{dLN}} = 25.4$~h) and tracking total muscle-site mRNA ($M_{\text{tissue}} + M_{\text{cell}}$, intracellular $t_{1/2} = 18.8$~h) hits the published lymph-node peak time almost exactly ($t_{\max} = \mathbf{8.02}$~h simulated vs.\ $\mathbf{8.0}$~h measured).
+    \item \textbf{Buckley et~al.\ (2025) PET/CT \& Badhan et~al.\ (2017) Depots (Fig.~\ref{fig:lit_val}B):} Across $k_u = 3.55\times 10^{-7}$ to $1.06\times 10^{-5}\ \text{s}^{-1}$, the model matches Buckley's monkey PET/CT muscle retention ($40\%$ at 24~h) and Badhan's 7-day mouse retention curves for antigen ($t_{1/2} = 2.62$~days) and cationic liposomes ($t_{1/2} = 22.6$~days).
+    \item \textbf{Lemdani et~al.\ (2024) MC3 vs.\ DOG-IM4 (Fig.~\ref{fig:lit_val}C, Fig.~\ref{fig:mc3_dog}):} Neutral MC3 ($k_u = 2\times 10^{-6}\ \text{s}^{-1}$, $\kappa_{\text{transit}} = 0.0083$) clears to lymphatics within the 6~h imaging window ($99.3\%$ in 1D), whereas positively charged DOG-IM4 ($k_u = 6\times 10^{-5}\ \text{s}^{-1}$, $\kappa_{\text{transit}} = 1.0$) loses $55.1\%$ to local cells in flat 1D and stays $> 95\%$ trapped over 7 days under slower flow.
+    \item \textbf{McCright et~al.\ (2024) Human Lymphatic Cells (Fig.~\ref{fig:lit_val}D):} Setting the domain depth to a standard 24-well Transwell dish ($0.30$~cm) with McCright's measured wall permeabilities reproduces 24~h transport across all five particle tests: 100~nm Low PEG ($4.0\%$ vs.\ $4.1\%$), 100~nm Dense PEG ($5.0\%$ vs.\ $5.3\%$), 40~nm Low PEG ($5.4\%$ vs.\ $5.5\%$), 40~nm Dense PEG ($7.5\%$ vs.\ $7.9\%$), and 100~nm + smoke-extract disruption ($7.5\%$ vs.\ $8.3\%$).
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{literature_validation_benchmarks.png}
+\caption{Model predictions compared against four published experimental studies. (A) Bahl et~al.~\cite{Bahl2017}: simulated lymph-node peak at $8.02$~h vs.\ $8.0$~h measured. (B) Buckley et~al.~\cite{Buckley2025} ($40\%$ at 24~h) and Badhan et~al.~\cite{Badhan2017} 7-day retention curves. (C) Lemdani et~al.~\cite{Lemdani2024}: 7-day MC3 vs.\ DOG-IM4 split. (D) McCright et~al.~\cite{McCright2024}: 24~h human lymphatic cell transport across size, PEG coating, and barrier disruption.}
+\label{fig:lit_val}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{mc3_vs_dog_im4_comparison.png}
+\caption{1D comparison of fast-draining MC3 ($99.3\%$ lymphatic delivery) and slow-draining DOG-IM4 ($55.1\%$ local muscle uptake).}
+\label{fig:mc3_dog}
+\end{figure}
+
+Sweeping $\mathrm{Pe}$ and $\mathrm{Da}_u$ across the parameter plane confirms that the line $\kappa_{\text{transit}} = \mathrm{Da}_u / \mathrm{Pe} = 1$ cleanly separates fast-draining designs from depot-forming ones (Fig.~\ref{fig:sens}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{parameter_sensitivity_map.png}
+\caption{48~h lymphatic delivery across $(\mathrm{Pe}, \mathrm{Da}_u)$ space. Formulations below $\mathrm{Da}_u/\mathrm{Pe} = 1$ drain efficiently; those above stay trapped.}
+\label{fig:sens}
+\end{figure}
+
+\subsection{Key Model Limits: Backward Flow, Boundary Choice, and Dose Saturation}
+Testing the 1D model's assumptions showed three important behaviors:
+\begin{enumerate}
+    \item \textbf{Robin Boundary Limit:} Writing $-D \partial_x c|_{x=L} = \alpha_L c$ ignores the fluid carrying particles across the boundary ($u c$) and treats a network of small capillaries as a single flat wall.
+    \item \textbf{Backward Flow ($u < 0$):} If muscle contraction or competing drainage pulls fluid away from the target vessel ($u = -1.0\ \mu\text{m/s}$ instead of $+1.0\ \mu\text{m/s}$), 24~h lymphatic delivery drops from \textbf{96.04\%} to \textbf{0.00\%}, leaving $57.79\%$ absorbed locally and $42.21\%$ stuck in the depot.
+    \item \textbf{Dose Saturation:} With linear uptake, $10\ \mu\text{g}$ and $100\ \mu\text{g}$ both deliver the exact same fraction ($81.77\%$). With saturable Michaelis--Menten uptake ($K_m = 50\ \mu\text{g/cm}^3$), 24~h delivery climbs from \textbf{87.52\%} at $10\ \mu\text{g}$ to \textbf{96.10\%} at $100\ \mu\text{g}$ ($+14.3$ percentage points above linear) because local cells fill up at high doses.
+\end{enumerate}
+
+\subsection{2D Non-Symmetric Anisotropic Muscle Plane}
+We briefly tested a 1D spherical radial coordinate ($r \in [0, L]$ with $u \propto 1/r^2$), which slowed MC3 6~h delivery from $99.3\%$ to $82.3\%$. However, a symmetric sphere still assumes lymphatic vessels wrap completely around the depot in all directions, so it cannot show particles missing a vessel. Moving to a 2D muscle plane ($10\text{ mm} \times 10\text{ mm}$, $D_x \neq D_y$) with discrete capillaries revealed three real spatial effects (Fig.~\ref{fig:aniso_atlas}, Fig.~\ref{fig:aniso_kin}, and Table~\ref{tab:2d_angles}):
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\caption{2D Flow-Angle Sweep: Capture vs.\ Bypass (24~h, Single Vessel)}
+\label{tab:2d_angles}
+\begin{tabularx}{\columnwidth}{@{}l c c c X@{}}
+\toprule
+\textbf{Flow Angle $\theta$} & \textbf{Lymph} & \textbf{Bypass} & \textbf{Uptake} & \textbf{What Happens} \\
+\midrule
+$0^\circ$ (straight) & \textbf{40.0\%} & 57.8\% & 2.2\% & Over half slips around the sides \\
+$25^\circ$ (angled) & \textbf{14.1\%} & 83.2\% & 2.7\% & Capture drops nearly $3\times$ \\
+$30^\circ$ (angled) & \textbf{11.2\%} & 86.1\% & 2.7\% & Plume grazes the upper edge \\
+$60^\circ$ (steep) & \textbf{2.1\%} & 95.6\% & 2.3\% & Almost completely misses \\
+$90^\circ$ (sideways) & \textbf{0.0\%} & 97.9\% & 2.1\% & Drifts straight past to top edge \\
+$180^\circ$ (backward) & \textbf{0.0\%} & 98.7\% & 1.3\% & Carried away from the vessel \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Vessel Bypass ($M_{\text{bypass}}$):} Even when fluid flows straight toward a single $0.9$~mm capillary ($0^\circ$, Fig.~\ref{fig:aniso_atlas}A), $57.8\%$ slips past its sides ($40.0\%$ captured). A $30^\circ$ angle drops capture to $11.2\%$ ($86.1\%$ bypass, Fig.~\ref{fig:aniso_atlas}B), and $90^\circ$ cross-flow misses completely ($0.0\%$, Fig.~\ref{fig:aniso_atlas}C).
+    \item \textbf{Multi-Vessel Array Recovery:} Under $20^\circ$ angled flow, adding two staggered vessels (3 vessels total, Fig.~\ref{fig:aniso_atlas}F) more than doubles lymphatic capture from \textbf{14.4\%} to \textbf{32.9\%} (Fig.~\ref{fig:aniso_kin}B).
+    \item \textbf{Anisotropic Spreading \& Cross-Sections:} When diffusion is $8\times$ easier along muscle fibers ($D_x/D_y = 8$, $u = 0$), the circular bolus stretches into a horizontal ellipse (Fig.~\ref{fig:aniso_atlas}D) and delivers over $2\times$ more mass to a vessel along the fiber axis than across it. Slicing horizontally and vertically through the depot center (Fig.~\ref{fig:aniso_kin}C) clearly shows wider fiber spreading on the left and a sharp drop to zero where the horizontal slice crosses the lymphatic vessel on the right.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{anisotropic_2d_atlas.png}
+\caption{2D anisotropic muscle plane results ($10\text{ mm} \times 10\text{ mm}$; white cross: injection site; dashed green circle: lymphatic vessel; gold arrows: fluid flow). (A) Straight flow ($0^\circ$). (B) Angled flow ($30^\circ$). (C) Sideways flow ($90^\circ$). (D) Pure anisotropic diffusion ($D_x/D_y = 8$, no flow). (E) DOG-IM4 depot retention. (F) 3-vessel array under $20^\circ$ angled flow.}
+\label{fig:aniso_atlas}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{anisotropic_2d_kinetics.png}
+\caption{Quantitative 2D results: (A) 24~h lymphatic capture vs.\ vessel bypass across flow angles. (B) Single-vessel vs.\ 3-vessel capture under $20^\circ$ angled flow. (C) Horizontal (along fibers) and vertical (across fibers) slices through the depot center at $6$~h ($D_x/D_y = 8$), showing wider spreading along $x$ and a sharp dip inside the lymphatic vessel.}
+\label{fig:aniso_kin}
+\end{figure*}
+
+\subsection{Interactive Simulation Tools}
+To let users test parameters interactively, we built a desktop Python GUI (\texttt{interactive\_demo.py}) for 1D sweeps and a real-time browser simulator (\texttt{web\_demo.html} + \texttt{serve\_demo.py}) for the 2D plane. In the browser tool, users can change anisotropy, flow angle, and uptake rates, or click directly on the tissue map to move the injection site and lymphatic vessel. Automated checks confirmed that the browser JavaScript solver matches the Python solver to within $10^{-10}\ \mu\text{g}$.
+
+\section{Future Work}
+Five practical improvements would make this model even closer to real human vaccination:
+\begin{enumerate}
+    \item \textbf{Decaying Injection Pressure $u(t)$:} Model the initial injection pressure spike relaxing back to resting flow ($u(t) = u_{\text{base}} + u_{\text{inj}} e^{-t/\tau_p}$) instead of using a constant speed.
+    \item \textbf{Pumping Lymphatic Valves $\alpha_L(t)$:} Allow vessel permeability to open and close with muscle contractions and pressure cycles.
+    \item \textbf{Immune-Cell Carrying:} Add a second equation for dendritic cells that pick up LNPs in muscle and crawl to lymph nodes over 1--3 days, separating passive fluid drainage from cell-carried transport.
+    \item \textbf{Protein Expression:} Link the absorbed mRNA pools ($M_{\text{cleared}}$ and $M_{\text{lymph}}$) to simple translation equations to estimate actual antigen levels.
+    \item \textbf{Human Scan Calibration:} Fit the 2D anisotropic diffusivities and vessel spacing directly against human or primate PET/CT deltoid scans.
+\end{enumerate}
+
+\section{Conclusion}
+We built, verified, and tested a 1D and 2D Reaction--Advection--Diffusion model of intramuscular mRNA-LNP transport that conserves mass to machine precision. Four main takeaways stand out:
+\begin{enumerate}
+    \item \textbf{Fluid Flow Drives Delivery:} With $\mathrm{Pe} \sim 10^3\text{--}10^4$, diffusion alone is far too slow (taking weeks and losing $> 99\%$ locally). Interstitial fluid flow is what gets LNPs to lymph nodes in 1--8~hours.
+    \item \textbf{The Transit Ratio Separates Formulations:} The ratio $\kappa_{\text{transit}} = k_u L / u$ explains why near-neutral MC3 drains quickly ($\kappa_{\text{transit}} \ll 1$) while positively charged DOG-IM4 stays trapped in the muscle ($\kappa_{\text{transit}} \gtrsim 1$).
+    \item \textbf{The Model Matches Real Experiments:} Our simulations quantitatively match mouse muscle/lymph-node timing (Bahl et~al., $t_{\max} = 8.02$~h vs.\ $8.0$~h), primate PET/CT 24~h retention (Buckley et~al., $40\%$), 7-day depot curves (Badhan et~al., Lemdani et~al.), and human lymphatic cell transport across particle size and PEG coating (McCright et~al.).
+    \item \textbf{2D Geometry Reveals Vessel Bypass:} Even directly aimed flow loses $> 55\%$ around a single capillary, angled flow cuts capture sharply, staggered capillary arrays recover lost particles, and high-dose saturation increases the fraction reaching lymphatics.
+\end{enumerate}
+
+\begin{thebibliography}{22}
+\bibitem{Walsh2020} E.~E.~Walsh et~al., ``Safety and immunogenicity of two RNA-based Covid-19 vaccine candidates,'' \emph{N. Engl. J. Med.}, vol.~383, no.~25, pp.~2439--2450, 2020.
+\bibitem{Baden2021} L.~R.~Baden et~al., ``Efficacy and safety of the mRNA-1273 SARS-CoV-2 vaccine,'' \emph{N. Engl. J. Med.}, vol.~384, no.~5, pp.~403--416, 2021.
+\bibitem{Lemdani2024} K.~Lemdani et~al., ``Distinct dynamics of mRNA LNPs in mice and nonhuman primates revealed by in vivo imaging,'' \emph{npj Vaccines}, vol.~9, no.~1, art.~113, 2024.
+\bibitem{Buckley2025} M.~Buckley et~al., ``Visualizing lipid nanoparticle trafficking for mRNA vaccine delivery in non-human primates,'' \emph{Mol. Ther.}, vol.~33, no.~3, pp.~1105--1117, 2025.
+\bibitem{Takanashi2023} A.~Takanashi, C.~W.~Pouton, and H.~Al-Wassiti, ``Delivery and expression of mRNA in the secondary lymphoid organs drive immune responses to lipid nanoparticle-mRNA vaccines after intramuscular injection,'' \emph{Mol. Pharmaceutics}, vol.~20, no.~8, pp.~3876--3885, 2023.
+\bibitem{Pardi2015} N.~Pardi et~al., ``Expression kinetics of nucleoside-modified mRNA delivered in lipid nanoparticles to mice by various routes,'' \emph{J. Control. Release}, vol.~217, pp.~345--351, 2015.
+\bibitem{Bahl2017} K.~Bahl et~al., ``Preclinical and clinical demonstration of immunogenicity by mRNA vaccines against H10N8 and H7N9 influenza viruses,'' \emph{Mol. Ther.}, vol.~25, no.~6, pp.~1316--1327, 2017.
+\bibitem{Phillips1989} R.~J.~Phillips, W.~M.~Deen, and J.~F.~Brady, ``Hindered transport of spherical macromolecules in fibrous membranes and gels,'' \emph{AIChE J.}, vol.~35, no.~11, pp.~1761--1769, 1989.
+\bibitem{Stylianopoulos2010} T.~Stylianopoulos et~al., ``Diffusion of particles in the extracellular matrix: The effect of repulsive electrostatic interactions,'' \emph{Biophys. J.}, vol.~99, no.~5, pp.~1342--1349, 2010.
+\bibitem{Swartz2007} M.~A.~Swartz and M.~E.~Fleury, ``Interstitial flow and its effects in soft tissues,'' \emph{Annu. Rev. Biomed. Eng.}, vol.~9, pp.~229--256, 2007.
+\bibitem{Chary1989} S.~R.~Chary and R.~K.~Jain, ``Direct measurement of interstitial convection and diffusion of albumin in normal and neoplastic tissues by fluorescence photobleaching,'' \emph{Proc. Natl. Acad. Sci. USA}, vol.~86, no.~14, pp.~5385--5389, 1989.
+\bibitem{Badhan2017} R.~K.~S.~Badhan, S.~Khadke, and Y.~Perrie, ``Application of pharmacokinetics modelling to predict human exposure of a cationic liposomal subunit antigen vaccine system,'' \emph{Pharmaceutics}, vol.~9, no.~4, art.~57, 2017.
+\bibitem{Zadory2022} M.~Zadory et~al., ``Current knowledge on the tissue distribution of mRNA nanocarriers for therapeutic protein expression,'' \emph{Biomater. Sci.}, vol.~10, no.~21, pp.~6077--6115, 2022.
+\bibitem{Parhiz2024} H.~Parhiz et~al., ``Physiologically based modeling of LNP-mediated delivery of mRNA in the vascular system,'' \emph{Mol. Ther. Nucleic Acids}, vol.~35, no.~2, art.~102175, 2024.
+\bibitem{Di2023} J.~Di et~al., ``Multiphysics modeling and simulation of local transport and absorption kinetics of intramuscularly injected lipid nanoparticles,'' \emph{J. Control. Release}, vol.~359, pp.~234--243, 2023.
+\bibitem{McCright2022} J.~McCright, C.~Skeen, J.~Yarmovsky, and K.~Maisel, ``Nanoparticles with dense poly(ethylene glycol) coatings with near neutral charge are maximally transported across lymphatics and to the lymph nodes,'' \emph{Acta Biomater.}, vol.~145, pp.~146--158, 2022.
+\bibitem{McCright2024} J.~McCright, J.~Yarmovsky, and K.~Maisel, ``Para- and transcellular transport kinetics of nanoparticles across lymphatic endothelial cells,'' \emph{Mol. Pharmaceutics}, vol.~21, no.~3, pp.~1160--1169, 2024.
+\bibitem{Maisel2023} K.~Maisel, C.~A.~McClain, A.~Bogseth, and S.~N.~Thomas, ``Nanotechnologies for physiology-informed drug delivery to the lymphatic system,'' \emph{Annu. Rev. Biomed. Eng.}, vol.~25, pp.~233--256, 2023.
+\bibitem{Thomas2015} S.~N.~Thomas and A.~Schudel, ``Overcoming transport barriers for interstitial-, lymphatic-, and lymph node-targeted drug delivery,'' \emph{Curr. Opin. Chem. Eng.}, vol.~7, pp.~65--74, 2015.
+\bibitem{Hou2021} P.~Hou et~al., ``Multiphysics modeling and simulation of subcutaneous injection and absorption of biotherapeutics: Model development,'' \emph{Pharm. Res.}, vol.~38, no.~10, pp.~1731--1747, 2021.
+\bibitem{Skalak1984} T.~C.~Skalak, G.~W.~Schmid-Sch\"onbein, and B.~W.~Zweifach, ``Lymphatic transport in skeletal muscle,'' \emph{Microvasc. Res.}, vol.~28, no.~3, pp.~311--324, 1984.
+\bibitem{Schmid1990} G.~W.~Schmid-Sch\"onbein, ``Microcirculation in skeletal muscle,'' \emph{Cardiovasc. Res.}, vol.~24, no.~8, pp.~641--649, 1990.
+\end{thebibliography}
+
+\end{document}
